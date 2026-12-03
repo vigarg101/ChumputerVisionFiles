@@ -2,6 +2,7 @@ import requests
 import os
 import json
 import time
+import platform
 from datetime import datetime
 
 class ApexLogger:
@@ -13,10 +14,35 @@ class ApexLogger:
 
         os.makedirs(self.log_directory, exist_ok=True)
 
+
+    def _get_system_info(self):
+        """Returns a dictionary with system information."""
+        info = {
+            "platform": platform.system(),
+            "platform_version": platform.version(),
+            "platform_release": platform.release(),
+            "architecture": platform.architecture(),
+            "processor": platform.processor(),
+            "python_version": platform.python_version()
+        }
+        try:
+            import torch
+            info["cuda_available"] = torch.cuda.is_available()
+            if info["cuda_available"]:
+                info["cuda_device_count"] = torch.cuda.device_count()
+                info["cuda_device_name"] = torch.cuda.get_device_name(0)
+        except ImportError:
+            info["cuda_available"] = "Torch not installed"
+        return info
+
+
     def start_run(self, username, org=None):
         """Creates the header record and returns the new ID."""
 
         self.detail_logs = []
+
+        sys_info = self._get_system_info()
+        self.log(None, username, f"System Info: {json.dumps(sys_info)}")
 
         if self.local_mode:
             return int(time.time())
@@ -39,8 +65,6 @@ class ApexLogger:
         """Prints to the console AND sends it to the detail table."""
         print(message) 
         
-        if not log_id:
-            return
             
         payload = {
             "log_id": log_id,
@@ -54,60 +78,34 @@ class ApexLogger:
         """Updates the header record when the run finishes."""
         if not log_id:
             return
-
-        master_log_file = os.path.join(self.log_directory, "chumputer_local_logs.txt")
-        try:
-            with open(master_log_file, 'a') as log_file:
-                log_file.write(f"\n{'='*60}\n")
-                log_file.write(f"RUN ID: {log_id} | STATUS: {'SUCCESS' if completed == 'Y' else 'FAILED'} | MODE: {'LOCAL' if self.local_mode else 'ONLINE'}\n")
-                log_file.write(f"{'='*60}\n")
-                
-                for entry in self.detail_logs:
-                    time_formatted = entry['log_time'].replace('T', ' ')
-                    user = entry['username']
-                    msg = entry['message']
-                    
-                    log_file.write(f"[{time_formatted}] [{user}] -> {msg}\n")
-        except Exception as e:
-            print(f"Failed to append to local log file: {e}")
+        
 
         if self.local_mode:
-            print("Local mode active: Skipping DB logging.")
+            local_log_file = os.path.join(self.log_directory, "chumputer_local_logs.txt")
+            try:
+                with open(local_log_file, 'a') as log_file:
+                    log_file.write(f"\n{'='*60}\n")
+                    log_file.write(f"RUN ID: {log_id} | STATUS: {'SUCCESS' if completed == 'Y' else 'FAILED'} | MODE: {'LOCAL' if self.local_mode else 'ONLINE'}\n")
+                    log_file.write(f"{'='*60}\n")
+                    
+                    for entry in self.detail_logs:
+                        time_formatted = entry['log_time'].replace('T', ' ')
+                        user = entry['username']
+                        msg = entry['message']
+                        
+                        log_file.write(f"[{time_formatted}] [{user}] -> {msg}\n")
+            except Exception as e:
+                print(f"Failed to append to local log file: {e}")   
+
             self.detail_logs = []
             return
 
-        
-        if completed == 'N':
-            print(f"Run ended with errors")
-            detail_url = f"{self.base_url}/chumputer_logs_detail"
-            for detail_payload in self.detail_logs:
-                try:
-                    requests.post(detail_url, json=detail_payload, timeout=10)
-                except Exception as e:
-                    print(f"DB Logging Error (end_run detail): {e}")
-
-
-
-        master_log_file = os.path.join(self.log_directory, "chumputer_master_history.log")
-        try:
-            # 'a' mode appends to the file instead of overriding it
-            with open(master_log_file, 'a') as log_file:
-                # Create a clean header for the run
-                log_file.write(f"\n{'='*60}\n")
-                log_file.write(f"RUN ID: {log_id} | STATUS: {'SUCCESS' if completed == 'Y' else 'FAILED'}\n")
-                log_file.write(f"{'='*60}\n")
-                
-                # Parse the JSON array into human-readable lines
-                for entry in self.detail_logs:
-                    time_formatted = entry['log_time'].replace('T', ' ')
-                    user = entry['username']
-                    msg = entry['message']
-                    
-                    log_file.write(f"[{time_formatted}] [{user}] -> {msg}\n")
-                    
-        except Exception as e:
-            print(f"Failed to append to master log file: {e}")
-
+        detail_url = f"{self.base_url}/chumputer_logs_detail"
+        for detail_payload in self.detail_logs:
+            try:
+                requests.post(detail_url, json=detail_payload, timeout=10)
+            except Exception as e:
+                print(f"DB Logging Error (end_run detail): {e}")    
 
         url = f"{self.base_url}/chumputer_logs"
         payload = {
@@ -120,6 +118,15 @@ class ApexLogger:
         try:
             requests.put(url, json=payload, timeout=10)
         except Exception as e:
-            print(f"DB Logging Error (end_run): {e}")
+            print(f"DB Logging Error (end_run): {e}")   
 
         self.detail_logs = []
+
+
+
+
+
+
+
+
+

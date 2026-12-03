@@ -1,5 +1,8 @@
 from flask import Flask, json, render_template, request, jsonify, send_file, redirect, url_for
 import os
+from apex_logger import ApexLogger
+import apex_logger
+print("apex_logger loaded from:", apex_logger.__file__)
 import ChumputerFunctions 
 import traceback
 import pandas as pd
@@ -12,8 +15,10 @@ from werkzeug.utils import secure_filename
 from datetime import datetime, time as dtime
 import requests
 from collections import defaultdict
-from apex_logger import ApexLogger
+
 import time
+
+from io import BytesIO
 
 
 app = Flask(__name__)
@@ -52,7 +57,10 @@ global_offline_mode = False
 
 
 DEFAULT_LOCAL_BUCKET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mock_bucket")
-BUCKET_MOUNT_ROOT = os.environ.get("BUCKET_MOUNT_ROOT", "/mnt/gcs" if os.path.exists("/mnt/gcs") else DEFAULT_LOCAL_BUCKET)
+BUCKET_MOUNT_ROOT = os.environ.get(
+    "BUCKET_MOUNT_ROOT",
+    "/mnt/gcs" if os.path.exists("/mnt/gcs") else "/home/nexus-vgarg/NexusProjects/chumputer"
+)
 ALLOWED_EXTS = {".tif", ".tiff", ".jpg", ".jpeg", ".png"}
 
 def normalize_gcp_path(raw):
@@ -215,7 +223,7 @@ def enforce_mode_routing():
 
 @app.route('/upload_approve')
 def upload_approve():
-    return render_template('upload_approve3.html')
+    return render_template('upload_approve4.html')
 
 
 @app.route('/model_run')
@@ -284,6 +292,18 @@ def list_bucket_files():
 
 
 
+def resize(file, width):
+    """Resize an uploaded image to `width` px wide, keeping aspect ratio."""
+    try:
+        with Image.open(file) as img:
+            if img.width <= width:
+                return img.copy()  
+            height = max(1, round(img.height * width / img.width))
+            return img.resize((width, height), Image.Resampling.LANCZOS)
+    except Exception as e:
+        print(f"Error resizing image {getattr(file, 'filename', file)}: {e}")
+        return None
+
 
 @app.route('/api/approve', methods=['POST'])
 def handle_approval():
@@ -316,7 +336,12 @@ def handle_approval():
             try:
                 src_path = resolve_bucket_path(rel_path)
                 if os.path.exists(src_path):
-                    shutil.copy2(src_path, os.path.join(global_scratch_dir, os.path.basename(src_path)))
+                    resized_image = resize(src_path, 1024)
+                    if resized_image:
+                        resized_path = os.path.join(global_scratch_dir, os.path.basename(src_path))
+                        resized_image.save(resized_path)
+                    else:
+                        shutil.copy2(src_path, os.path.join(global_scratch_dir, os.path.basename(src_path)))
             except Exception as e:
                 print(f"Error copying {rel_path}: {e}")
 
@@ -367,6 +392,7 @@ def handle_approval():
             if file.filename != '':
                 filename = secure_filename(file.filename) 
                 save_path = os.path.join(global_scratch_dir, filename)
+                
                 file.save(save_path)
 
         db_logger.log(global_current_log_id, global_username, f"Saved {len(files)} files from Batch {batch_index + 1}")
@@ -666,8 +692,13 @@ def get_models():
 
 
     api_url = "https://apex.psmfc.org/akfin/data_marts/akmp/chumputer_models"
+
+    params = {
+        "ORG_NAME": global_organization
+    }
+
     try:
-        response = requests.get(api_url, timeout=30)
+        response = requests.get(api_url, params=params, timeout=30)
         if response.status_code == 200:
             data = response.json()
             models = data.get('models', []) 
@@ -722,7 +753,8 @@ def get_users():
 
 
 if __name__ == "__main__":
-    app.run(host='0.0.0.0', port=5000, debug=True, use_reloader=False)
+    app.run(host='0.0.0.0', port=5002, debug=True, use_reloader=False)
+
 
 
 
